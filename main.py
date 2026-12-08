@@ -13,14 +13,25 @@ import sys
 from itertools import compress, accumulate, repeat
 
 
+_FIELDS = {}
+
+
+def fields(k, F):
+    """(ONES, H): a 1 in the low bit / the guard bit of each of F k-bit fields."""
+    r = _FIELDS.get((k, F))
+    if r is None:
+        ONES = ((1 << (k * F)) - 1) // ((1 << k) - 1)
+        r = _FIELDS[k, F] = (ONES, ONES << (k - 1))
+    return r
+
+
 def cap_dp(ws, vs, W, U):
     """Best value with weight <= W. Cell c = best value with weight <= c.
     U >= every kept cell (an upper bound on the optimum) and >= every value, so
     kept cells stay below 2^(k-1) and the cells the shift drops cannot carry."""
     k = U.bit_length() + 1
     km1 = k - 1
-    ONES = ((1 << (k * (W + 1))) - 1) // ((1 << k) - 1)
-    H = ONES << km1
+    ONES, H = fields(k, W + 1)
     dp = 0
     for w, v in zip(ws, vs):
         t = (dp + v * ONES) >> (w * k)   # cell c <- dp[c-w] + v, cells c<w <- 0
@@ -37,9 +48,8 @@ def val_dp(ws, vs, W, V):
     INF = W + 1
     k = (INF + max(ws)).bit_length() + 1
     km1 = k - 1
-    ONES = ((1 << (k * (V + 1))) - 1) // ((1 << k) - 1)
-    H = ONES << km1
-    dp = INF * (ONES >> k)              # reversed: field V-j is cell j; cell 0 = 0
+    ONES, H = fields(k, V + 1)
+    dp = INF * (ONES >> k)             # reversed: field V-j is cell j; cell 0 = 0
     for w, v in zip(ws, vs):
         t = (dp >> (v * k)) + w * ONES  # cell j <- dp[j-v] + w (dp[<0] = 0)
         d = (dp | H) - t
@@ -58,26 +68,34 @@ def mitm(ws, vs, W, V):
     M = (1 << S) - 1
     lim = (W << S) | M
 
+    band = M.__and__
+    sh = S.__rrshift__
+
     def half(a, b):
-        # sorted packed (weight << S | value) subset sums of items a..b-1, weight <= W,
-        # pruned to the Pareto front (value strictly rising with weight)
+        # sorted packed (weight << S | value) subset sums of items a..b-1 with weight
+        # <= W. Pruned to the Pareto front (value rising with weight) while pruning
+        # pays; on strongly correlated items almost nothing is dominated, so stop.
         L = [0]
+        prune = True
         for i in range(a, b):
             d = (ws[i] << S) | vs[i]
-            L += [y for x in L if (y := x + d) <= lim]
+            L += map(d.__add__, L[:bisect_right(L, lim - d)])  # sums that still fit
             L.sort()                     # two sorted runs: timsort merges in O(n)
-            vals = [x & M for x in L]
-            L = list(compress(L, map(gt, vals, accumulate(vals, max, initial=-1))))
+            if prune:
+                m = len(L)
+                vals = list(map(band, L))
+                L = list(compress(L, map(gt, vals, accumulate(vals, max, initial=-1))))
+                if m > 512 and len(L) * 10 > m * 9:
+                    prune = False
         return L
 
     A = half(0, h)
     B = half(h, n)
-    Bw = [x >> S for x in B]
+    Bw = list(map(sh, B))
     Bv = [0]
-    Bv += [x & M for x in B]             # Pareto: B values rise, Bv[i] = best of first i
-    lims = [W - (x >> S) for x in A]
-    return max(map(add, [x & M for x in A],
-                   map(Bv.__getitem__, map(bisect_right, repeat(Bw), lims))))
+    Bv += accumulate(map(band, B), max)  # Bv[i] = best value among the i lightest
+    return max(map(add, map(band, A),
+                   map(Bv.__getitem__, map(bisect_right, repeat(Bw), map(W.__sub__, map(sh, A))))))
 
 
 def reduce_by_weight(ws, vs, W):
@@ -117,10 +135,11 @@ def solve(wt, vt, W):
             return 0
         vt = compress(vt, keep)
     vs = list(map(int, vt))
-    S = sum(ws)
     V = sum(vs)
-    if S <= W:
+    if sum(ws) <= W:
         return V
+    if W * len(ws) <= 2048:              # tiny: planner costs more than the DP
+        return cap_dp(ws, vs, W, V)
     if 0 in vs:
         ws = list(compress(ws, vs))
         vs = list(compress(vs, vs))
