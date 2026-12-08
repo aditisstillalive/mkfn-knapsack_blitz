@@ -4,49 +4,54 @@
 #   * all usable items fit        -> sum of their values
 #   * capacity DP  (n*W small)    -> max-plus DP packed into one big int (SWAR)
 #   * value DP     (n*V small)    -> min-weight DP packed into one big int (SWAR)
-#   * meet in the middle (n<=30)  -> packed subset sums, sort, prefix max, bisect
+#   * meet in the middle (n<=30)  -> packed subset sums, Pareto prune, C-level bisect
 # Big-int SWAR: each DP cell is a k-bit field with a guard bit on top; a whole
-# row max/min is ~10 C-level big-int operations per item instead of W Python steps.
+# row max/min is ~10 C-level big-int operations per item instead of W Python
+# steps. Fields are stored reversed (cell c at field W-c), so "cell c-w moves to
+# cell c" is a right shift that drops the cells below w by itself.
 import sys
+from itertools import compress, accumulate, repeat
 
 
-def cap_dp(ws, vs, W, V):
-    """Best value with weight <= W. dp field c = best value with weight <= c."""
-    k = V.bit_length() + 1          # values (and dp + v) stay below 2^(k-1)
+def cap_dp(ws, vs, W, U):
+    """Best value with weight <= W. Cell c = best value with weight <= c.
+    U >= every kept cell (an upper bound on the optimum) and >= every value, so
+    kept cells stay below 2^(k-1) and the cells the shift drops cannot carry."""
+    k = U.bit_length() + 1
     km1 = k - 1
-    F = W + 1
-    FULL = (1 << (k * F)) - 1
-    ONES = FULL // ((1 << k) - 1)
+    ONES = ((1 << (k * (W + 1))) - 1) // ((1 << k) - 1)
     H = ONES << km1
     dp = 0
     for w, v in zip(ws, vs):
-        s = ((dp + v * ONES) << (w * k)) & FULL
-        g = ((dp | H) - s) & H      # guard set where dp >= s
-        dp = s ^ ((dp ^ s) & (g - (g >> km1)))
-    return dp >> (W * k)
+        t = (dp + v * ONES) >> (w * k)   # cell c <- dp[c-w] + v, cells c<w <- 0
+        d = (dp | H) - t                 # per field: 2^(k-1) + dp - t, no borrow
+        g = d & H                        # guard set where dp >= t
+        dp = t + (d & (g - (g >> km1)))  # t + (dp - t where dp >= t) = max
+    return dp & ((1 << km1) - 1)         # field 0 is cell W
 
 
-def val_dp(ws, vs, W, V, S):
-    """dp field j = min weight reaching value >= j; answer = last j with dp<=W."""
-    INF = S + 1
+def val_dp(ws, vs, W, V):
+    """Cell j = min weight reaching value >= j, for j = 0..V with V >= the optimum;
+    answer = last j with cell <= W. Cells hold min(weight, W+1): W+1 stands for
+    "too heavy", and min with it keeps that exact for every cell that matters."""
+    INF = W + 1
     k = (INF + max(ws)).bit_length() + 1
     km1 = k - 1
-    F = V + 1
-    FULL = (1 << (k * F)) - 1
-    ONES = FULL // ((1 << k) - 1)
+    ONES = ((1 << (k * (V + 1))) - 1) // ((1 << k) - 1)
     H = ONES << km1
-    dp = INF * (ONES - 1)
+    dp = INF * (ONES >> k)              # reversed: field V-j is cell j; cell 0 = 0
     for w, v in zip(ws, vs):
-        s = ((dp << (v * k)) + w * ONES) & FULL
-        g = ((dp | H) - s) & H      # guard set where dp >= s -> take s
-        dp = dp ^ ((dp ^ s) & (g - (g >> km1)))
-    g = ((W * ONES | H) - dp) & H   # guard set where dp <= W (a prefix of j)
+        t = (dp >> (v * k)) + w * ONES  # cell j <- dp[j-v] + w (dp[<0] = 0)
+        d = (dp | H) - t
+        g = d & H                       # guard set where dp >= t -> take t
+        dp -= d & (g - (g >> km1))
+    g = ((W * ONES | H) - dp) & H       # guard set where cell <= W (j = 0..ans)
     return g.bit_count() - 1
 
 
 def mitm(ws, vs, W, V):
     from _bisect import bisect_right
-    from itertools import accumulate, repeat
+    from _operator import add, gt
     n = len(ws)
     h = n >> 1
     S = V.bit_length()
@@ -54,23 +59,25 @@ def mitm(ws, vs, W, V):
     lim = (W << S) | M
 
     def half(a, b):
+        # sorted packed (weight << S | value) subset sums of items a..b-1, weight <= W,
+        # pruned to the Pareto front (value strictly rising with weight)
         L = [0]
         for i in range(a, b):
             d = (ws[i] << S) | vs[i]
             L += [y for x in L if (y := x + d) <= lim]
-        L.sort()
+            L.sort()                     # two sorted runs: timsort merges in O(n)
+            vals = [x & M for x in L]
+            L = list(compress(L, map(gt, vals, accumulate(vals, max, initial=-1))))
         return L
 
     A = half(0, h)
     B = half(h, n)
     Bw = [x >> S for x in B]
-    Bv = list(accumulate([x & M for x in B], max))
-    best = 0
-    for x in A:
-        t = (x & M) + Bv[bisect_right(Bw, W - (x >> S)) - 1]
-        if t > best:
-            best = t
-    return best
+    Bv = [0]
+    Bv += [x & M for x in B]             # Pareto: B values rise, Bv[i] = best of first i
+    lims = [W - (x >> S) for x in A]
+    return max(map(add, [x & M for x in A],
+                   map(Bv.__getitem__, map(bisect_right, repeat(Bw), lims))))
 
 
 def reduce_by_weight(ws, vs, W):
@@ -94,40 +101,111 @@ def reduce_by_weight(ws, vs, W):
     return nw, nv
 
 
-def solve(ws, vs, W):
-    if ws and max(ws) > W:
-        keep = [i for i in range(len(ws)) if ws[i] <= W]
-        ws = [ws[i] for i in keep]
-        vs = [vs[i] for i in keep]
+MAXW = 10 ** 12
+
+
+def solve(wt, vt, W):
+    """wt, vt: the case's weight and value tokens (str)."""
+    n = len(wt)
+    if W >= n * MAXW:                    # every item fits whatever its weight
+        return sum(map(int, vt))
+    ws = list(map(int, wt))
+    if max(ws) > W:
+        keep = list(map(W.__ge__, ws))
+        ws = list(compress(ws, keep))
+        if not ws:
+            return 0
+        vt = compress(vt, keep)
+    vs = list(map(int, vt))
     S = sum(ws)
     V = sum(vs)
     if S <= W:
         return V
     if 0 in vs:
-        keep = [i for i in range(len(vs)) if vs[i]]
-        ws = [ws[i] for i in keep]
-        vs = [vs[i] for i in keep]
+        ws = list(compress(ws, vs))
+        vs = list(compress(vs, vs))
         S = sum(ws)
         if S <= W:
             return V
+    return dispatch(ws, vs, W, V, V, True)
+
+
+def fix_by_bound(ws, vs, W):
+    """LP-bound variable fixing (Dembo-Hammer). r = critical item density v_c/w_c.
+    For every feasible x and any r >= 0:  sum v x <= sum_{D>0} D/w_c + r W  with
+    D_j = v_j w_c - v_c w_j, and forcing x_j against the sign of D_j costs |D_j|/w_c.
+    Items whose forcing would drop the bound below LB+1 (LB = greedy value) are
+    fixed. Returns (lb, base, core_ws, core_vs, W', U') with
+    answer = max(lb, base + opt(core, W')) and opt(core, W') <= U'."""
+    items = sorted(zip(ws, vs), key=lambda t: (t[1] << 64) // t[0], reverse=True)
+    rem = W
+    lb = 0
+    i = 0
+    for w, v in items:
+        if w > rem:
+            break
+        rem -= w
+        lb += v
+        i += 1
+    cw, cv = items[i]
+    for w, v in items[i + 1:]:           # greedy keeps filling: a feasible LB
+        if w <= rem:
+            rem -= w
+            lb += v
+    D = [v * cw - cv * w for w, v in items]
+    UW = sum(d for d in D if d > 0) + cv * W
+    thr = UW - (lb + 1) * cw
+    if thr < 0:                          # greedy already meets the bound
+        return lb, 0, None, None, 0, 0
+    base = 0
+    Wr = W
+    cws = []
+    cvs = []
+    for (w, v), d in zip(items, D):
+        if d > thr:
+            base += v
+            Wr -= w
+        elif -d <= thr:
+            cws.append(w)
+            cvs.append(v)
+    if Wr < 0:                           # no feasible x obeys every fix: lb is optimal
+        return lb, 0, None, None, 0, 0
+    return lb, base, cws, cvs, Wr, UW // cw - base
+
+
+def dispatch(ws, vs, W, V, U, top):
     n = len(ws)
     if n > W:
         ws, vs = reduce_by_weight(ws, vs, W)
         n = len(ws)
-        S = sum(ws)
+        if sum(ws) <= W:
+            return sum(vs)
         V = sum(vs)
-        if S <= W:
-            return V
-    # cost estimates in big-int words touched (rough)
-    INF = float('inf')
-    cc = n * (W + 1) * (V.bit_length() + 1) if n * W <= 4_000_000 else INF
-    vc = n * (V + 1) * ((S << 1).bit_length() + 1) if n * V <= 4_000_000 else INF
-    mc = (1 << ((n + 1) >> 1)) * 400 if n <= 34 else INF
-    if mc <= cc and mc <= vc:
+        if U > V:
+            U = V
+    # rough cost in big-int bits touched; MITM in packed subset sums
+    BIG = 1 << 62
+    wb = (W + MAXW).bit_length() + 1
+    vmax = max(vs)
+    cc = n * (W + 1) * (max(U, vmax).bit_length() + 1) if n * W <= 4_000_000 else BIG
+    vc = n * (U + 1) * wb if n * U <= 4_000_000 else BIG
+    mc = (1 << ((n + 1) >> 1)) * 400 if n <= 34 else BIG
+    best = min(cc, vc, mc)
+    if top and best > 30_000:
+        lb, base, cws, cvs, Wr, Ur = fix_by_bound(ws, vs, W)
+        if not cws:
+            return lb
+        if sum(cws) <= Wr:
+            r = base + sum(cvs)
+        else:
+            Vr = sum(cvs)
+            r = base + dispatch(cws, cvs, Wr, Vr, min(Vr, Ur), False)
+        return r if r > lb else lb
+    if mc == best:
         return mitm(ws, vs, W, V)
     if cc <= vc:
-        return cap_dp(ws, vs, W, V)
-    return val_dp(ws, vs, W, V, S)
+        return cap_dp(ws, vs, W, max(U, vmax))
+    return val_dp(ws, vs, W, U)
 
 
 def main():
@@ -139,21 +217,23 @@ def main():
         name = os.listdir('/input')[0]
         src = '/input/' + name
         dst = '/output/' + name[:-3] + '.out'
-    with open(src, 'rb') as f:
-        data = f.read().split()
-    nums = list(map(int, data))
-    T = nums[0]
+    with open(src) as f:
+        tok = f.read().split()
     p = 1
     out = []
-    for _ in range(T):
-        n = nums[p]
-        W = nums[p + 1]
+    for _ in range(int(tok[0])):
+        n = int(tok[p])
+        W = int(tok[p + 1])
         p += 2
-        e = p + 2 * n
-        out.append(solve(nums[p:e:2], nums[p + 1:e:2], W))
-        p = e
+        if n:
+            e = p + 2 * n
+            out.append(solve(tok[p:e:2], tok[p + 1:e:2], W))
+            p = e
+        else:
+            out.append(0)
     with open(dst, 'w') as f:
         f.write('\n'.join(map(str, out)) + '\n')
 
 
-main()
+if __name__ == '__main__':
+    main()

@@ -146,6 +146,52 @@ def fuzz():
     return out
 
 
+def correlated(n, R_, kind):
+    """Classic hard knapsack families on weights 1..R_."""
+    out = []
+    for _ in range(n):
+        w = R.randint(1, R_)
+        if kind == 'unc':
+            v = R.randint(1, R_)
+        elif kind == 'weak':
+            v = max(0, w + R.randint(-R_ // 10, R_ // 10))
+        elif kind == 'strong':
+            v = w + R_ // 10
+        elif kind == 'inv':
+            v = R.randint(1, R_)
+            w = v + R_ // 10
+        elif kind == 'ssum':
+            v = w
+        else:  # almost equal weights
+            w = R.randint(R_, R_ + R_ // 50)
+            v = R.randint(1, R_)
+        out.append((w, v))
+    return out
+
+
+def fuzz_mid():
+    """Mid-size cases where the bound-fixing reduction and every DP path run."""
+    out = []
+    for _ in range(R.randint(4, 10)):
+        kind = R.choice(['unc', 'weak', 'strong', 'inv', 'ssum', 'ae'])
+        pick = R.randrange(3)
+        if pick == 0:   # capacity DP sized
+            n = R.randint(20, 150)
+            items = correlated(n, R.choice([50, 300, 1000]), kind)
+            W = sum(w for w, _ in items) * R.randint(5, 60) // 100
+            W = min(W, 4000)
+        elif pick == 1:  # value DP sized: tiny values, huge weights
+            n = R.randint(20, 200)
+            items = [(R.randint(1, 10**12), R.randint(0, R.choice([2, 5, 10]))) for _ in range(n)]
+            W = sum(w for w, _ in items) * R.randint(10, 70) // 100
+        else:            # meet in the middle sized
+            n = R.randint(14, 24)
+            items = [(w * 10**7 + R.randint(0, 10**7), v * 10**5) for w, v in correlated(n, 1000, kind)]
+            W = sum(w for w, _ in items) * R.randint(20, 70) // 100
+        out.append((W, items))
+    return out
+
+
 def main():
     d = sys.argv[1]
     os.makedirs(d, exist_ok=True)
@@ -154,6 +200,8 @@ def main():
         write(os.path.join(d, f"h{i:02d}.in"), g())
     for j in range(int(sys.argv[2]) if len(sys.argv) > 2 else 0):
         write(os.path.join(d, f"z{j:03d}.in"), fuzz())
+    for j in range(int(sys.argv[4]) if len(sys.argv) > 4 else 0):
+        write(os.path.join(d, f"m{j:03d}.in"), fuzz_mid())
 
 
 main()
