@@ -4,7 +4,7 @@
 #   * all usable items fit        -> sum of their values
 #   * capacity DP  (n*W small)    -> max-plus DP packed into one big int (SWAR)
 #   * value DP     (n*V small)    -> min-weight DP packed into one big int (SWAR)
-#   * meet in the middle (n<=30)  -> packed subset sums, Pareto prune, C-level bisect
+#   * meet in the middle (n<=34)  -> packed subset sums, Pareto prune, C-level bisect
 # Big-int SWAR: each DP cell is a k-bit field with a guard bit on top; a whole
 # row max/min is ~10 C-level big-int operations per item instead of W Python
 # steps. Fields are stored reversed (cell c at field W-c), so "cell c-w moves to
@@ -242,7 +242,7 @@ def dispatch(ws, vs, W, V, U, top):
         return r if r > lb else lb
     if mc != best:                       # DP: a common factor shrinks the row
         from math import gcd
-        g = gcd(*vs) if cc > vc else gcd(W, *ws)
+        g = gcd(*vs) if cc > vc else gcd(*ws)
         if g > 1:
             if cc > vc:
                 return g * val_dp(ws, list(map(g.__rfloordiv__, vs)), W, U // g)
