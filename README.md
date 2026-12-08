@@ -18,15 +18,26 @@ Entry for the make.fun bounty **0/1 Knapsack Blitz: Fastest Solver Wins**: exact
 | n·ΣV small | value DP (min weight per value), packed the same way (SWAR min) |
 | n ≤ 30 | meet in the middle: packed subset sums, sort, prefix max, bisect |
 
-Items heavier than W and items of value 0 are dropped first; when n > W only the best
-⌊W/w⌋ items of each weight are kept. Among the methods a case allows, the cheapest
-estimated one runs.
+Before any of these:
+
+- items heavier than W are dropped (when most are, by token length, before parsing),
+  and items of value 0 are dropped;
+- when n > W only the best ⌊W/w⌋ items of each weight are kept;
+- **LP-bound variable fixing** (Dembo–Hammer): with r the critical item's density and
+  D_j = v_j·w_c − v_c·w_j (exact integers), any solution that sets x_j against the sign
+  of D_j is worth at most (U_LP·w_c − |D_j|)/w_c; items for which that is below the
+  greedy value + 1 are fixed, and the answer is max(greedy, fixed + optimum of the core).
+  On random instances this leaves a core of a few items.
+
+Among the methods a case allows, the cheapest estimated one runs; DP field widths come
+from the LP bound, not the value total.
 
 ## Verifying
 
 ```
-python3 tools/gen.py /tmp/kb 20      # hidden-suite-shaped tests + 20 fuzz batches
-python3 tools/check.py /tmp/kb       # compare with tools/ref.py (Pareto list + brute force), CPU per test
+python3 tools/gen.py /tmp/kb 20 7 40   # hidden-suite-shaped tests, 20 small + 40 mid-size fuzz batches
+python3 tools/check.py /tmp/kb         # compare with tools/ref.py (Pareto list + brute force), CPU per test
+python3 tools/bench.py /tmp/kb 9       # steadier CPU timing: interleaved rounds, minimum per test
 ```
 
 MIT licensed.

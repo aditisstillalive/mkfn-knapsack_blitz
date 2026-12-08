@@ -127,6 +127,14 @@ def solve(wt, vt, W):
     n = len(wt)
     if W >= n * MAXW:                    # every item fits whatever its weight
         return sum(map(int, vt))
+    if n >= 256 and W < 10 ** 10:        # drop tokens longer than W's digits unparsed
+        le = len(str(W)).__ge__
+        if sum(map(le, map(len, wt[:32]))) < 24:   # a sample says many are too heavy
+            keep = list(map(le, map(len, wt)))
+            if not any(keep):
+                return 0
+            wt = list(compress(wt, keep))
+            vt = list(compress(vt, keep))
     ws = list(map(int, wt))
     if max(ws) > W:
         keep = list(map(W.__ge__, ws))
@@ -143,8 +151,7 @@ def solve(wt, vt, W):
     if 0 in vs:
         ws = list(compress(ws, vs))
         vs = list(compress(vs, vs))
-        S = sum(ws)
-        if S <= W:
+        if sum(ws) <= W:
             return V
     return dispatch(ws, vs, W, V, V, True)
 
