@@ -26,8 +26,12 @@ Before any of these:
 - **LP-bound variable fixing** (Dembo–Hammer): with r the critical item's density and
   D_j = v_j·w_c − v_c·w_j (exact integers), any solution that sets x_j against the sign
   of D_j is worth at most (U_LP·w_c − |D_j|)/w_c; items for which that is below the
-  greedy value + 1 are fixed, and the answer is max(greedy, fixed + optimum of the core).
-  On random instances this leaves a core of a few items.
+  best greedy value + 1 are fixed, and the answer is max(greedy, fixed + optimum of the core).
+  On random instances this leaves a core of a few items. The lower bound is the better of
+  two greedies: plain density order, and one that takes the critical item and drops the
+  least dense earlier items until it fits;
+- before a DP, weights and W (capacity DP) or values (value DP) are divided by their
+  common factor when it is above 1.
 
 Among the methods a case allows, the cheapest estimated one runs; DP field widths come
 from the LP bound, not the value total.

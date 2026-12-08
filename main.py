@@ -174,10 +174,23 @@ def fix_by_bound(ws, vs, W):
         lb += v
         i += 1
     cw, cv = items[i]
+    rem2 = rem - cw                      # second way: take the critical item, drop
+    lb2 = lb + cv                        # the least dense prefix items until it fits
+    j = i
+    while rem2 < 0:
+        j -= 1
+        w, v = items[j]
+        rem2 += w
+        lb2 -= v
     for w, v in items[i + 1:]:           # greedy keeps filling: a feasible LB
         if w <= rem:
             rem -= w
             lb += v
+        if w <= rem2:
+            rem2 -= w
+            lb2 += v
+    if lb2 > lb:
+        lb = lb2
     D = [v * cw - cv * w for w, v in items]
     UW = sum(d for d in D if d > 0) + cv * W
     thr = UW - (lb + 1) * cw
@@ -227,9 +240,16 @@ def dispatch(ws, vs, W, V, U, top):
             Vr = sum(cvs)
             r = base + dispatch(cws, cvs, Wr, Vr, min(Vr, Ur), False)
         return r if r > lb else lb
-    if mc == best:
-        return mitm(ws, vs, W, V)
-    if cc <= vc:
+    if mc != best:                       # DP: a common factor shrinks the row
+        from math import gcd
+        g = gcd(*vs) if cc > vc else gcd(W, *ws)
+        if g > 1:
+            if cc > vc:
+                return g * val_dp(ws, list(map(g.__rfloordiv__, vs)), W, U // g)
+            return cap_dp(list(map(g.__rfloordiv__, ws)), vs, W // g, max(U, vmax))
+    if mc == best and n <= 34:          # n > 34 cannot reach here per RULES; if it
+        return mitm(ws, vs, W, V)       # did, the smaller DP below stays exact
+    if cc < vc or (cc == vc and W <= U):
         return cap_dp(ws, vs, W, max(U, vmax))
     return val_dp(ws, vs, W, U)
 
