@@ -102,6 +102,9 @@ def prefilter(wt, vt, W):
 '''
 
 SRC['dispatch'] = r'''
+from math import gcd
+
+
 def reduce_by_weight(ws, vs, W):
     """Keep only the best floor(W/w) items of each weight w (exact for 0/1)."""
     groups = {}
@@ -152,12 +155,13 @@ def dispatch(ws, vs, W, V, U, top):
             r = base + dispatch(cws, cvs, Wr, Vr, min(Vr, Ur), False)
         return r if r > lb else lb
     # MITM also pays a few microseconds per item (~7000 units more than a DP),
-    # which decides small cores. n > 34 cannot reach a leaf per RULES; if it
-    # did, the smaller DP below stays exact.
-    if n <= 34 and mc + 7000 * n < min(cc, vc):
+    # which decides small cores; a solver not compiled yet also pays its compile
+    # (~0.39 ms MITM, ~0.17 ms value DP; a unit is ~0.35 ns). n > 34 cannot reach
+    # a leaf per RULES; if it did, the smaller DP below stays exact.
+    vc += 0 if 'val_dp' in _G else 500_000
+    if n <= 34 and mc + 7000 * n + (0 if 'mitm' in _G else 1_100_000) < min(cc, vc):
         return need('mitm')(ws, vs, W, V)
-    from math import gcd                 # DP: a common factor shrinks the row
-    g = gcd(*vs) if cc > vc else gcd(*ws)
+    g = gcd(*vs) if cc > vc else gcd(*ws)  # DP: a common factor shrinks the row
     if g > 1:
         if cc > vc:
             return g * need('val_dp')(ws, list(map(g.__rfloordiv__, vs)), W, U // g)
@@ -244,10 +248,12 @@ def val_dp(ws, vs, W, V):
 '''
 
 SRC['mitm'] = r'''
+from _bisect import bisect_right
+from _operator import add, gt
+from itertools import accumulate, repeat
+
+
 def mitm(ws, vs, W, V):
-    from _bisect import bisect_right
-    from _operator import add, gt
-    from itertools import accumulate, repeat
     n = len(ws)
     h = n >> 1
     S = V.bit_length()
