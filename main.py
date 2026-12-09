@@ -257,12 +257,15 @@ def dispatch(ws, vs, W, V, U, top):
 def main():
     argv = sys.argv
     if len(argv) >= 3:
-        src, dst = argv[1], argv[2]
-    else:
+        run(argv[1], argv[2])
+    else:                                # every case file mounted (one per run)
         import os
-        name = os.listdir('/input')[0]
-        src = '/input/' + name
-        dst = '/output/' + name[:-3] + '.out'
+        for name in os.listdir('/input'):
+            if name.endswith('.in'):
+                run('/input/' + name, '/output/' + name[:-3] + '.out')
+
+
+def run(src, dst):
     with open(src) as f:
         tok = f.read().split()
     p = 1
