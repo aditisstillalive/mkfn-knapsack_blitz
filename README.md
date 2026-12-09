@@ -33,8 +33,15 @@ Before any of these:
 - before a DP, weights and W (capacity DP) or values (value DP) are divided by their
   common factor when it is above 1.
 
-Among the methods a case allows, the cheapest estimated one runs; DP field widths come
+Among the methods a case allows, the cheapest estimated one runs (meet in the middle is
+charged its per-item overhead too, so small cores go to the DP); DP field widths come
 from the LP bound, not the value total.
+
+Compiling the whole solver costs Python about 4 ms a run, more than most cases' own work.
+So only the core (parsing, the capacity DP, the driver) is compiled up front; the other
+solvers are kept as source text in `main.py` and compiled the first time a case needs one.
+Nothing is cached or written besides the output. The version before this change is
+tagged `pre-lazy`.
 
 ## Verifying
 
